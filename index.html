@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Rohr → CSV</title>
+  <meta name="theme-color" content="#1f4e79">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Rohr CSV">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <button id="btnBack" class="icon-btn" aria-label="Zurück" hidden>‹</button>
+    <div class="title">
+      <strong>Rohr → CSV</strong>
+      <span id="stepLabel"></span>
+    </div>
+    <span id="offlineBadge" class="badge" hidden>offline</span>
+  </header>
+  <div class="progress"><div id="progressBar"></div></div>
+
+  <main>
+    <!-- 1 Name -->
+    <section class="step" data-step="name">
+      <h1>Name des Bauteils</h1>
+      <p class="hint">So steht es später in der ersten Zeile der CSV.</p>
+      <input id="inName" type="text" autocomplete="off" autocapitalize="sentences" enterkeyhint="next" placeholder="z. B. Probebauteil xy">
+      <p class="error" id="errName"></p>
+      <button class="primary" data-next>Weiter</button>
+    </section>
+
+    <!-- 2 Radius -->
+    <section class="step" data-step="radius">
+      <h1>Biegeradius</h1>
+      <p class="hint">In mm (in der Zeichnung z. B. „Rm=21mm“). Wird auch an jedem Biegepunkt eingetragen.</p>
+      <div class="unit-input"><input id="inRadius" type="text" inputmode="decimal" enterkeyhint="next" placeholder="z. B. 21"><span>mm</span></div>
+      <p class="error" id="errRadius"></p>
+      <button class="primary" data-next>Weiter</button>
+    </section>
+
+    <!-- 3 Durchmesser -->
+    <section class="step" data-step="diameter">
+      <h1>Rohrdurchmesser</h1>
+      <p class="hint">Außendurchmesser in mm (in der Zeichnung z. B. „ROHR Ø15x2“ → 15).</p>
+      <div class="unit-input"><input id="inDiameter" type="text" inputmode="decimal" enterkeyhint="next" placeholder="z. B. 15"><span>mm</span></div>
+      <p class="error" id="errDiameter"></p>
+      <button class="primary" data-next>Weiter</button>
+    </section>
+
+    <!-- 4 Quelle -->
+    <section class="step" data-step="source">
+      <h1>Punkte eingeben</h1>
+      <p class="hint">Fotografiere die Punkttabelle (P0, P1, … mit X, Y, Z) oder tippe die Werte selbst ein.</p>
+      <label class="big-choice">
+        <input id="inCamera" type="file" accept="image/*" capture="environment" hidden>
+        <span class="emoji">📷</span><span><strong>Foto machen</strong><small>Kamera öffnet sich</small></span>
+      </label>
+      <label class="big-choice">
+        <input id="inGallery" type="file" accept="image/*" hidden>
+        <span class="emoji">🖼️</span><span><strong>Bild auswählen</strong><small>aus Fotos oder Dateien</small></span>
+      </label>
+      <button class="big-choice" id="btnManual" type="button">
+        <span class="emoji">✏️</span><span><strong>Selbst eintippen</strong><small>leere Tabelle ausfüllen</small></span>
+      </button>
+      <p class="error" id="errSource"></p>
+    </section>
+
+    <!-- 4b Zuschneiden -->
+    <section class="step" data-step="crop">
+      <h1>Tabelle markieren</h1>
+      <p class="hint">Mit dem Finger ein Rechteck um die Punkttabelle ziehen. Das macht die Erkennung deutlich genauer.</p>
+      <div class="crop-wrap"><canvas id="cropCanvas"></canvas></div>
+      <div class="row">
+        <button id="btnRotate" type="button">↻ Drehen</button>
+        <button id="btnCropReset" type="button">Ganzes Bild</button>
+      </div>
+      <button class="primary" id="btnRecognize" type="button">Tabelle erkennen</button>
+    </section>
+
+    <!-- 4c Erkennung läuft -->
+    <section class="step" data-step="ocr">
+      <h1>Tabelle wird gelesen …</h1>
+      <div class="ocr-progress"><div id="ocrBar"></div></div>
+      <p class="hint" id="ocrStatus">Bitte warten.</p>
+    </section>
+
+    <!-- 5 Tabelle -->
+    <section class="step" data-step="table">
+      <h1>Punkte prüfen</h1>
+      <div id="warnings"></div>
+      <p class="hint">Alle Werte in mm. Gelb = bitte prüfen, rot = fehlt. Die letzte Spalte (Biegeradius) wird automatisch gesetzt.</p>
+      <div class="sign-bar">
+        <button id="btnSign" type="button">± Vorzeichen</button>
+        <span class="hint small">ändert das zuletzt angetippte Feld</span>
+      </div>
+      <div class="table-wrap">
+        <table id="ptTable">
+          <thead><tr><th></th><th>X</th><th>Y</th><th>Z</th><th class="r">R</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <button id="btnAddRow" type="button">+ Punkt hinzufügen</button>
+      <p class="error" id="errTable"></p>
+      <button class="primary" data-next>CSV erstellen</button>
+    </section>
+
+    <!-- 6 Fertig -->
+    <section class="step" data-step="done">
+      <h1>CSV ist fertig</h1>
+      <p class="hint">Dateiname: <strong id="fileName"></strong></p>
+      <pre id="csvPreview"></pre>
+      <button class="primary" id="btnDownload" type="button">💾 Auf dem Handy speichern</button>
+      <button id="btnShare" type="button" hidden>📤 Teilen / In „Dateien“ sichern</button>
+      <details class="help">
+        <summary>Wo finde ich die Datei?</summary>
+        <p><strong>Android (Samsung, Huawei, …):</strong> im Ordner <em>Download</em>. Handy per USB-Kabel an den PC, „Dateiübertragung“ wählen, dann am PC <em>Interner Speicher → Download</em> öffnen.</p>
+        <p><strong>iPhone:</strong> „Teilen“ → „In Dateien sichern“ → „Auf meinem iPhone“. Achtung: Ein Windows-PC sieht über das Kabel nur die Fotos, nicht diese Dateien – dafür braucht es die App „Apple-Geräte“/iTunes, AirDrop (Mac) oder E-Mail.</p>
+      </details>
+      <button id="btnNew" type="button">Neues Bauteil</button>
+    </section>
+  </main>
+
+  <script src="vendor/tesseract.min.js"></script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
