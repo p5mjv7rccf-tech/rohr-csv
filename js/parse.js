@@ -38,7 +38,7 @@ function parseOcrNumber(s) {
 }
 
 function classify(w) {
-  const raw = w.text.trim();
+  const raw = cleanCellText(w.text);
   if (!raw) return null;
   const p = raw.match(/^[Pp]([0-9OoIl|ZzALSsGbTBgq]{1,3})[.,:;]?$/);
   if (p) {
@@ -140,7 +140,19 @@ function readOrientation(items, transposed) {
       byIdx.set(c.L.idx, c);
     }
   }
-  const rows = [...byIdx.values()].sort((a, b) => a.L.idx - b.L.idx);
+  let rows = [...byIdx.values()].sort((a, b) => a.L.idx - b.L.idx);
+  // Ausreißer bei den Nummern (z. B. "P55" durch Lesefehler) verwerfen: längste Folge
+  // mit Abständen ≤ 2 behalten.
+  if (rows.length > 1) {
+    let bestS = 0, bestE = 0, s0 = 0;
+    for (let i = 1; i <= rows.length; i++) {
+      if (i === rows.length || rows[i].L.idx - rows[i - 1].L.idx > 2) {
+        if (i - 1 - s0 > bestE - bestS) { bestS = s0; bestE = i - 1; }
+        s0 = i;
+      }
+    }
+    rows = rows.slice(bestS, bestE + 1);
+  }
 
   // Die Tabellenzeilen sollten ungefähr untereinander stehen: Ausreißer verwerfen.
   if (rows.length >= 3) {
@@ -289,7 +301,15 @@ export function parseTable(words) {
     const miss = ['x', 'y', 'z'].filter((k) => p[k] === null).map((k) => k.toUpperCase());
     if (miss.length && miss.length < 3) warnings.push(`${p.name}: ${miss.join(', ')} nicht erkannt – bitte nachtragen.`);
   }
-  return { points, transposed: best.transposed, warnings };
+  // Bereich der Tabelle (für einen zweiten, genaueren Durchgang)
+  const used = [];
+  for (const r of rows) { used.push(r.L, ...r.row); }
+  for (const ax of Object.values(headers)) used.push(ax);
+  const un = (k) => (best.transposed ? { x0: k.y0, y0: k.x0, x1: k.y1, y1: k.x1 } : k);
+  const bb = used.map(un).reduce((acc, k) => ({
+    x0: Math.min(acc.x0, k.x0), y0: Math.min(acc.y0, k.y0), x1: Math.max(acc.x1, k.x1), y1: Math.max(acc.y1, k.y1),
+  }), { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity });
+  return { points, transposed: best.transposed, warnings, bbox: bb, rowH };
 }
 
 /**
@@ -345,4 +365,144 @@ export function combineResults(results) {
     warnings.push('Gelb markierte Werte waren nicht eindeutig lesbar – bitte mit der Zeichnung vergleichen.');
   }
   return { points, transposed, warnings };
+}
+
+/** Störzeichen am Rand entfernen, die von Tabellenlinien übrig bleiben ("|P0", "30|", "\P4"). */
+export function cleanCellText(s) {
+  return String(s ?? '')
+    .replace(/\s+/g, '')
+    .replace(/^[|\\/!\[\](){}'"‘’`´.,:;—=]+/, '')
+    .replace(/[|\\/!\[\](){}'"‘’`´:;—=_]+$/, '')
+    .replace(/\.$/, '');
+}
+
+/**
+ * Wertet eine erkannte Tabelle aus (Zellen aus der Gitter-Erkennung).
+ * cells: [[{ text, conf } | null]] – Zeilen × Spalten.
+ * Erkennt selbst, ob die Punkte untereinander (normal) oder nebeneinander (gedreht) stehen
+ * und welche Spalte X, Y bzw. Z ist.
+ */
+export function interpretGrid(cells) {
+  const R = cells.length, C = cells[0]?.length || 0;
+  const cls = cells.map((row) => row.map((c) => {
+    if (!c) return null;
+    const t = cleanCellText(c.text);
+    const k = t ? classify({ text: t }) : null;
+    return k ? { ...k, conf: c.conf, text: t } : { kind: 'junk', conf: c.conf, text: t };
+  }));
+
+  const tryOrient = (transposed) => {
+    const get = (r, c) => (transposed ? cls[c]?.[r] : cls[r]?.[c]);
+    const nR = transposed ? C : R, nC = transposed ? R : C;
+    // Spalte mit den meisten P-Bezeichnungen = Punktnamen
+    let labelCol = -1, labelCount = 0;
+    for (let c = 0; c < nC; c++) {
+      let n = 0;
+      for (let r = 0; r < nR; r++) if (get(r, c)?.kind === 'P') n++;
+      if (n > labelCount) { labelCount = n; labelCol = c; }
+    }
+    // Kopfzeile mit den meisten X/Y/Z
+    let headRow = -1, headCount = 0;
+    for (let r = 0; r < nR; r++) {
+      let n = 0;
+      for (let c = 0; c < nC; c++) if (get(r, c)?.kind === 'axis') n++;
+      if (n > headCount) { headCount = n; headRow = r; }
+    }
+    return { transposed, get, nR, nC, labelCol, labelCount, headRow, headCount, score: labelCount * 2 + headCount };
+  };
+  const a = tryOrient(false), b = tryOrient(true);
+  const o = b.score > a.score ? b : a;
+  const warnings = [];
+  if (o.labelCount < 2 && o.headCount < 2) return null; // sieht nicht nach Punkttabelle aus
+
+  const { get, nR, nC } = o;
+  const labelCol = o.labelCol >= 0 ? o.labelCol : 0;
+  // Achsen-Spalten bestimmen
+  const axisCol = {};
+  if (o.headRow >= 0) {
+    for (let c = 0; c < nC; c++) {
+      const k = get(o.headRow, c);
+      if (k?.kind === 'axis' && axisCol[k.axis] === undefined) axisCol[k.axis] = c;
+    }
+  }
+  const free = [];
+  for (let c = 0; c < nC; c++) if (c !== labelCol && !Object.values(axisCol).includes(c)) free.push(c);
+  const missing = ['X', 'Y', 'Z'].filter((ax) => axisCol[ax] === undefined);
+  if (missing.length) {
+    // Spalten rechts der Punktnamen, die Zahlen enthalten, in Reihenfolge X, Y, Z auffüllen
+    const numericCols = free.filter((c) => c > labelCol && [...Array(nR).keys()].some((r) => get(r, c)?.kind === 'num'));
+    for (const ax of missing) {
+      const i = ['X', 'Y', 'Z'].indexOf(ax);
+      const leftKnown = ['X', 'Y', 'Z'].slice(0, i).map((k) => axisCol[k]).filter((v) => v !== undefined);
+      const minC = leftKnown.length ? Math.max(...leftKnown) : -1;
+      let pick = numericCols.findIndex((c) => c > minC);
+      if (pick < 0) pick = 0;
+      if (numericCols.length) axisCol[ax] = numericCols.splice(pick, 1)[0];
+    }
+    if (missing.length > 1) {
+      warnings.push(o.transposed
+        ? 'Die Beschriftungen X/Y/Z wurden nicht alle erkannt – Reihenfolge X, Y, Z von oben nach unten angenommen. Bitte prüfen.'
+        : 'Die Beschriftungen X/Y/Z wurden nicht alle erkannt – Reihenfolge X, Y, Z von links nach rechts angenommen. Bitte prüfen.');
+    }
+  }
+  if (o.transposed) warnings.push('Die Tabelle war gedreht (Punkte nebeneinander) und wurde automatisch umgedreht.');
+
+  // Datenzeilen: unterhalb der Kopfzeile, mit P-Namen oder mit Zahlen in den Achsenspalten
+  const points = [];
+  for (let r = 0; r < nR; r++) {
+    if (r === o.headRow) continue;
+    if (o.headRow >= 0 && r < o.headRow) continue;
+    const lab = get(r, labelCol);
+    const vals = ['X', 'Y', 'Z'].map((ax) => (axisCol[ax] !== undefined ? get(r, axisCol[ax]) : null));
+    const nNum = vals.filter((v) => v?.kind === 'num').length;
+    // Zeile zählt, wenn sie einen Punktnamen hat oder mindestens 2 Zahlen
+    if (lab?.kind !== 'P' && nNum < 2) continue;
+    const pt = { name: `P${points.length}`, x: null, y: null, z: null, unsure: { x: false, y: false, z: false } };
+    ['x', 'y', 'z'].forEach((k, i) => {
+      const v = vals[i];
+      if (v?.kind === 'num') {
+        pt[k] = v.value;
+        pt.unsure[k] = (v.conf ?? 100) < 80;
+      } else {
+        pt.unsure[k] = true;
+      }
+    });
+    if (lab?.kind !== 'P') pt.unsureName = true;
+    points.push(pt);
+  }
+  for (const p of points) {
+    const miss = ['x', 'y', 'z'].filter((k) => p[k] === null).map((k) => k.toUpperCase());
+    if (miss.length) warnings.push(`${p.name}: ${miss.join(', ')} nicht lesbar – bitte nachtragen.`);
+  }
+  if (points.some((p) => ['x', 'y', 'z'].some((k) => p[k] !== null && p.unsure[k]))) {
+    warnings.push('Gelb markierte Werte waren nicht eindeutig lesbar – bitte mit der Zeichnung vergleichen.');
+  }
+  return { points, transposed: o.transposed, warnings, rows: R, cols: C };
+}
+
+/**
+ * Korrektur für Schriften, in denen die 7 einen Querstrich hat (DIN-Zeichnungsschrift):
+ * Die Erkennung liest so eine 7 oft als 1. Eine echte 1 ist aber deutlich schmaler als
+ * die anderen Ziffern. Ist eine "1" so breit wie eine normale Ziffer, ist es eine 7 –
+ * das Feld wird dann zusätzlich als "bitte prüfen" markiert.
+ * cells: [[{ text, conf, symbols: [{ text, w }] } | null]] (alle Zellen gleich skaliert)
+ */
+export function fixWideOnes(cells) {
+  const widths = [];
+  for (const row of cells) for (const c of row) for (const s of c?.symbols || []) {
+    if (/^[02-9]$/.test(s.text)) widths.push(s.w);
+  }
+  if (widths.length < 3) return cells;
+  widths.sort((a, b) => a - b);
+  const digitW = widths[Math.floor(widths.length / 2)];
+  for (const row of cells) for (const c of row) {
+    if (!c?.symbols?.length) continue;
+    let changed = false;
+    const text = c.symbols.map((s) => {
+      if (s.text === '1' && s.w >= 0.8 * digitW) { changed = true; return '7'; }
+      return s.text;
+    }).join('');
+    if (changed) { c.text = text; c.conf = Math.min(c.conf ?? 100, 60); }
+  }
+  return cells;
 }

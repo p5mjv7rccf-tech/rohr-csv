@@ -1,6 +1,6 @@
 // Service Worker: speichert die komplette App (inkl. Texterkennung) auf dem Handy,
 // damit sie danach ohne Internet funktioniert.
-const VERSION = 'rohr-csv-v3';
+const VERSION = 'rohr-csv-v4';
 const FILES = [
   './',
   'index.html',
@@ -11,6 +11,8 @@ const FILES = [
   'js/parse.js',
   'js/preprocess.js',
   'js/ocr.js',
+  'js/grid.js',
+  'js/pipeline.js',
   'icons/icon-180.png',
   'icons/icon-192.png',
   'icons/icon-512.png',
