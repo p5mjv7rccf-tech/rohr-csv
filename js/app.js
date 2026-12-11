@@ -483,7 +483,21 @@ window.addEventListener('offline', updateOnline);
 updateOnline();
 
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-  navigator.serviceWorker.register('sw.js').catch((e) => console.warn('Service Worker:', e));
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
+    .then((reg) => {
+      reg.update();
+      // Beim Zurückkehren in die App nach Updates schauen
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update(); });
+    })
+    .catch((e) => console.warn('Service Worker:', e));
+  // Neue Version installiert → einmal neu laden (Eingaben bleiben gespeichert)
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloaded) return;
+    reloaded = true;
+    location.reload();
+  });
 }
 
 // Start

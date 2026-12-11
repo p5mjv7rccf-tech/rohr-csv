@@ -1,6 +1,6 @@
 // Service Worker: speichert die komplette App (inkl. Texterkennung) auf dem Handy,
 // damit sie danach ohne Internet funktioniert.
-const VERSION = 'rohr-csv-v2';
+const VERSION = 'rohr-csv-v3';
 const FILES = [
   './',
   'index.html',
@@ -34,10 +34,27 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-// Erst aus dem Speicher, sonst aus dem Netz.
+// App-Dateien: zuerst aus dem Netz (damit Updates sofort ankommen), ohne Internet aus
+// dem Speicher. Texterkennung (vendor/, ~14 MB): immer aus dem Speicher.
 self.addEventListener('fetch', (event) => {
-  if (event.request.method !== 'GET') return;
-  event.respondWith(
-    caches.match(event.request, { ignoreSearch: true }).then((hit) => hit || fetch(event.request)),
-  );
+  const req = event.request;
+  if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
+  if (req.url.includes('/vendor/')) {
+    event.respondWith(caches.match(req, { ignoreSearch: true }).then((hit) => hit || fetch(req)));
+    return;
+  }
+  event.respondWith((async () => {
+    const cache = await caches.open(VERSION);
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 4000);
+      const res = await fetch(req, { cache: 'no-cache', signal: ctrl.signal });
+      clearTimeout(timer);
+      if (res.ok) cache.put(req, res.clone());
+      return res;
+    } catch {
+      const hit = await caches.match(req, { ignoreSearch: true });
+      return hit || Response.error();
+    }
+  })());
 });
