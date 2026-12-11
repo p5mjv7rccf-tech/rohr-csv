@@ -51,6 +51,7 @@ window.addEventListener('popstate', () => {
 });
 
 function onEnter(step) {
+  if (step !== 'table') closeKeypad();
   if (step === 'name') focusLater('#inName');
   if (step === 'radius') focusLater('#inRadius');
   if (step === 'diameter') focusLater('#inDiameter');
@@ -266,7 +267,12 @@ $('#btnRecognize').addEventListener('click', async () => {
 });
 
 // ---------- Schritt 5: Tabelle ----------
-let lastInput = null;
+// Die Tabellenfelder nutzen ein eigenes Zahlenfeld (unten am Bildschirm) statt der
+// Handy-Tastatur: dort gibt es überall eine Minus-Taste – auch auf dem iPhone, dessen
+// Zahlentastatur kein Minus hat.
+let active = null;   // aktuell bearbeitetes Feld (input-Element)
+let fresh = false;   // erste Eingabe ersetzt den alten Wert (wie in Excel)
+let keepSign = false; // Minus wurde vor der ersten Ziffer gedrückt
 
 function renderTable() {
   const tbody = $('#ptTable tbody');
@@ -280,8 +286,8 @@ function renderTable() {
       const td = document.createElement('td');
       const inp = document.createElement('input');
       inp.type = 'text';
-      inp.inputMode = 'decimal';
-      inp.enterKeyHint = 'next';
+      inp.readOnly = true;          // keine Handy-Tastatur
+      inp.inputMode = 'none';
       inp.value = p[k] ?? '';
       inp.dataset.i = i;
       inp.dataset.k = k;
@@ -298,6 +304,7 @@ function renderTable() {
     del.className = 'del';
     del.innerHTML = `<button type="button" aria-label="P${i} löschen">✕</button>`;
     del.firstChild.addEventListener('click', () => {
+      closeKeypad();
       state.points.splice(i, 1);
       saveState();
       renderTable();
@@ -321,37 +328,106 @@ function markCell(inp, p) {
   inp.classList.toggle('missing', empty);
   inp.classList.toggle('unsure', !empty && !!p.unsure?.[k]);
 }
-$('#ptTable').addEventListener('input', (e) => {
-  const inp = e.target;
-  if (!inp.dataset.k) return;
-  const p = state.points[+inp.dataset.i];
-  p[inp.dataset.k] = inp.value;
-  if (p.unsure) p.unsure[inp.dataset.k] = false;
-  markCell(inp, p);
+function cellInputs() { return [...document.querySelectorAll('#ptTable input')]; }
+
+function activate(inp) {
+  if (active) active.classList.remove('active');
+  active = inp;
+  fresh = true;
+  keepSign = false;
+  inp.classList.add('active');
+  $('#keypad').hidden = false;
+  document.body.classList.add('keypad-open');
+  $('#kpLabel').textContent = inp.getAttribute('aria-label');
+  // Feld oberhalb des Zahlenfelds sichtbar halten
+  const kpH = $('#keypad').offsetHeight;
+  const r = inp.getBoundingClientRect();
+  if (r.bottom > window.innerHeight - kpH - 12 || r.top < 70) {
+    window.scrollBy({ top: r.top - (window.innerHeight - kpH) / 2, behavior: 'smooth' });
+  }
+}
+function closeKeypad() {
+  if (active) active.classList.remove('active');
+  active = null;
+  $('#keypad').hidden = true;
+  document.body.classList.remove('keypad-open');
+}
+function setActiveValue(v) {
+  active.value = v;
+  const p = state.points[+active.dataset.i];
+  p[active.dataset.k] = v;
+  if (p.unsure) p.unsure[active.dataset.k] = false;
+  markCell(active, p);
   saveState();
+}
+function moveNext() {
+  const all = cellInputs();
+  const next = all[all.indexOf(active) + 1];
+  if (next) activate(next); else closeKeypad();
+}
+function pressKey(key) {
+  if (!active) return;
+  let v = active.value;
+  if (key === 'next') { moveNext(); return; }
+  if (key === 'done') { closeKeypad(); return; }
+  if (key === 'minus') {
+    // Minus schaltet das Vorzeichen um – egal ob vor oder nach den Ziffern getippt.
+    v = v.startsWith('-') ? v.slice(1) : `-${v}`;
+    keepSign = fresh && v.startsWith('-');
+    setActiveValue(v);
+    return;
+  }
+  if (key === 'back') {
+    v = fresh ? '' : v.slice(0, -1);
+    fresh = false;
+    keepSign = false;
+    setActiveValue(v);
+    return;
+  }
+  if (fresh) v = keepSign ? '-' : '';
+  fresh = false;
+  keepSign = false;
+  if (key === ',') {
+    if (v.includes('.') || v.includes(',')) return;
+    v += (v === '' || v === '-') ? '0,' : ',';
+  } else {
+    v += key;
+  }
+  setActiveValue(v);
+}
+
+$('#ptTable').addEventListener('click', (e) => {
+  if (e.target.dataset?.k) activate(e.target);
 });
-$('#ptTable').addEventListener('focusin', (e) => { if (e.target.dataset.k) lastInput = e.target; });
-$('#ptTable').addEventListener('keydown', (e) => {
-  if (e.key !== 'Enter' || !e.target.dataset.k) return;
+// Tasten (Finger: pointerdown, damit es auch bei schnellem Tippen sofort reagiert)
+$('#keypad').addEventListener('pointerdown', (e) => {
+  const b = e.target.closest('button[data-key]');
+  if (!b) return;
   e.preventDefault();
-  const all = [...document.querySelectorAll('#ptTable input')];
-  const next = all[all.indexOf(e.target) + 1];
-  if (next) next.focus(); else e.target.blur();
+  pressKey(b.dataset.key);
 });
-$('#btnSign').addEventListener('pointerdown', (e) => e.preventDefault()); // Fokus behalten
-$('#btnSign').addEventListener('click', () => {
-  if (!lastInput || !document.body.contains(lastInput)) return;
-  const v = lastInput.value.trim();
-  lastInput.value = v.startsWith('-') ? v.slice(1) : `-${v}`;
-  lastInput.dispatchEvent(new Event('input', { bubbles: true }));
-  lastInput.focus();
+// Echte Tastatur (z. B. am PC) funktioniert auch
+document.addEventListener('keydown', (e) => {
+  if (!active || current() !== 'table') return;
+  const map = { Backspace: 'back', Enter: 'next', Tab: 'next', Escape: 'done', '-': 'minus', ',': ',', '.': ',' };
+  const key = /^[0-9]$/.test(e.key) ? e.key : map[e.key];
+  if (!key) return;
+  e.preventDefault();
+  pressKey(key);
 });
+// Tippen außerhalb der Tabelle/des Zahlenfelds schließt es
+document.addEventListener('pointerdown', (e) => {
+  if (!active) return;
+  if (e.target.closest('#keypad') || e.target.closest('#ptTable')) return;
+  closeKeypad();
+});
+
 $('#btnAddRow').addEventListener('click', () => {
   state.points.push({ x: '', y: '', z: '', unsure: {} });
   saveState();
   renderTable();
-  const inputs = document.querySelectorAll('#ptTable input');
-  inputs[inputs.length - 3]?.focus();
+  const inputs = cellInputs();
+  activate(inputs[inputs.length - 3]);
 });
 
 // ---------- Schritt 6: Fertig ----------

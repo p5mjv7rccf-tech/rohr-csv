@@ -93,11 +93,7 @@
     <section class="step" data-step="table">
       <h1>Punkte prüfen</h1>
       <div id="warnings"></div>
-      <p class="hint">Alle Werte in mm. Gelb = bitte prüfen, rot = fehlt. Die letzte Spalte (Biegeradius) wird automatisch gesetzt.</p>
-      <div class="sign-bar">
-        <button id="btnSign" type="button">± Vorzeichen</button>
-        <span class="hint small">ändert das zuletzt angetippte Feld</span>
-      </div>
+      <p class="hint">Feld antippen zum Ändern. Alle Werte in mm. Gelb = bitte prüfen, rot = fehlt. Die Spalte R (Biegeradius) wird automatisch gesetzt.</p>
       <div class="table-wrap">
         <table id="ptTable">
           <thead><tr><th></th><th>X</th><th>Y</th><th>Z</th><th class="r">R</th><th></th></tr></thead>
@@ -124,6 +120,27 @@
       <button id="btnNew" type="button">Neues Bauteil</button>
     </section>
   </main>
+
+  <!-- Eigenes Zahlenfeld für die Tabelle -->
+  <div id="keypad" hidden>
+    <div class="kp-head"><span id="kpLabel"></span><button type="button" data-key="done" class="kp-done">Fertig</button></div>
+    <div class="kp-grid">
+      <button type="button" data-key="1">1</button>
+      <button type="button" data-key="2">2</button>
+      <button type="button" data-key="3">3</button>
+      <button type="button" data-key="back" class="kp-fn" aria-label="Löschen">⌫</button>
+      <button type="button" data-key="4">4</button>
+      <button type="button" data-key="5">5</button>
+      <button type="button" data-key="6">6</button>
+      <button type="button" data-key="minus" class="kp-fn kp-minus" aria-label="Minus">−</button>
+      <button type="button" data-key="7">7</button>
+      <button type="button" data-key="8">8</button>
+      <button type="button" data-key="9">9</button>
+      <button type="button" data-key="," class="kp-fn" aria-label="Komma">,</button>
+      <button type="button" data-key="0" class="kp-zero">0</button>
+      <button type="button" data-key="next" class="kp-next">Weiter →</button>
+    </div>
+  </div>
 
   <script src="vendor/tesseract.min.js"></script>
   <script type="module" src="js/app.js"></script>
