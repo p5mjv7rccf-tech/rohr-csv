@@ -16,15 +16,29 @@ Wie `Vorlage_CSV_Import.csv`: Semikolon, Dezimalpunkt, 3 Nachkommastellen, Zeile
 Letzte Spalte = Biegeradius: am ersten und letzten Punkt 0, dazwischen der eingegebene Radius.
 
 ## Texterkennung
-- Läuft komplett auf dem Handy (Tesseract, Ordner `vendor/`) – das Foto verlässt das Gerät nicht.
-- Erkennt normale und gedrehte Tabellen (Punkte untereinander oder nebeneinander) und
-  ordnet die Spalten über die Beschriftungen X/Y/Z zu (Reihenfolge egal).
-- Drei Lesedurchgänge; wo sie sich nicht einig sind, wird das Feld gelb markiert.
+- Läuft komplett auf dem Handy – das Foto verlässt das Gerät nicht.
+- Standard: **PaddleOCR** (PP-OCRv6 tiny, `vendor/paddle/`, über ONNX Runtime Web).
+  Ersatz, falls PaddleOCR auf einem Gerät nicht startet: Tesseract (`vendor/core`, `vendor/lang`).
+- Ablauf (`js/pipeline.js`): 1. Durchgang findet Tabelle und Schriftgröße, 2. Durchgang liest nur
+  die Tabelle in passender Größe, 3. Durchgang in anderer Größe zur Kontrolle – Abweichungen werden gelb.
+- `js/assemble.js` baut aus den erkannten Wörtern die Tabelle: findet die Spalte P0, P1, …,
+  gleicht Schräglage/Perspektive aus, ordnet Werte über X/Y/Z zu (Reihenfolge egal, auch gedrehte Tabellen).
+  Reicht das nicht, wird über die Tabellenlinien gelesen (`js/grid.js`).
+
+## Testen der Erkennung (`tools/`)
+```
+cd tools && npm install
+node gen.mjs 150          # 150 künstliche Testfotos mit bekannten Werten → testdata/synth
+node bench.mjs paddle --vote   # misst: fehlerfreie Tabellen, falsche Werte (markiert/unmarkiert)
+node bench.mjs paddle ../testdata/real --vote   # echte Fotos: Bild + gleichnamige .json mit den Sollwerten
+node build-paddle.mjs     # PaddleOCR neu nach vendor/paddle bauen
+```
+`testdata/` wird nicht hochgeladen (Zeichnungen sind vertraulich).
 
 ## Offline
-Der Service Worker (`sw.js`) speichert beim ersten Öffnen alles auf dem Handy (ca. 15 MB).
+Der Service Worker (`sw.js`) speichert beim ersten Öffnen alles auf dem Handy (ca. 35 MB).
 Danach funktioniert die App ohne Internet. **Beim allerersten Öffnen braucht das Handy einmal Internet.**
-Nach Änderungen an Dateien in `sw.js` die `VERSION` hochzählen, sonst sehen Handys die alte Version.
+Nach Änderungen an Dateien in `sw.js` die `VERSION` hochzählen; bei Änderungen in `vendor/` die `VENDOR`-Nummer.
 
 ## Lokal testen
 ```

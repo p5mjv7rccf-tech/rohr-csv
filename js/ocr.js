@@ -1,7 +1,41 @@
-// Texterkennung im Browser – komplett offline. Tesseract und die Sprachdaten liegen im
-// Ordner vendor/ und werden vom Service Worker zwischengespeichert.
-// Der eigentliche Ablauf steht in pipeline.js; hier nur die Anbindung an Canvas/Tesseract.
+// Texterkennung im Browser – komplett offline. Alles liegt im Ordner vendor/ und wird vom
+// Service Worker zwischengespeichert.
+//   - PaddleOCR (vendor/paddle): Standard, deutlich genauer bei Fotos
+//   - Tesseract (vendor/core, vendor/lang): Ersatz, falls PaddleOCR auf dem Gerät nicht startet
+// Der eigentliche Ablauf steht in pipeline.js; hier nur die Anbindung an Canvas.
 import { readTablePipeline } from './pipeline.js';
+import { createPaddleIo } from './paddle-io.js';
+
+let paddlePromise = null;
+function loadPaddle() {
+  if (!paddlePromise) {
+    paddlePromise = (async () => {
+      const base = abs('vendor/paddle/');
+      const { PaddleOcrService, ort } = await import(base + 'paddle.js');
+      ort.env.wasm.wasmPaths = base;
+      ort.env.wasm.numThreads = 1;
+      const service = new PaddleOcrService({
+        model: {
+          detection: base + 'PP-OCRv6_tiny_det.ort',
+          recognition: base + 'PP-OCRv6_tiny_rec.ort',
+          charactersDictionary: base + 'ppocrv6_tiny_dict.txt',
+        },
+        session: { executionProviders: ['wasm'] },
+      });
+      await service.initialize();
+      return service;
+    })().catch((e) => { paddlePromise = null; throw e; });
+  }
+  return paddlePromise;
+}
+
+function toCanvas(img) {
+  const c = document.createElement('canvas');
+  c.width = img.width;
+  c.height = img.height;
+  c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(img.data), img.width, img.height), 0, 0);
+  return c;
+}
 
 let workerPromise = null;
 
@@ -11,6 +45,10 @@ function abs(path) {
 
 /** Startet die Texterkennung im Hintergrund (dauert beim ersten Mal ein paar Sekunden). */
 export function warmUp() {
+  return loadPaddle().catch((e) => { console.warn('PaddleOCR nicht verfügbar, nehme Tesseract', e); return warmUpTesseract(); });
+}
+
+function warmUpTesseract() {
   if (!workerPromise) {
     workerPromise = window.Tesseract.createWorker('eng', 1, {
       workerPath: abs('vendor/worker.min.js'),
@@ -23,23 +61,27 @@ export function warmUp() {
   return workerPromise;
 }
 
+function makeGetImage(source) {
+  return async function getImage(rect, longSide, maxScale = 4) {
+    const ls = Math.max(rect.w, rect.h);
+    let scale = Math.min(maxScale, longSide / ls);
+    if (ls * scale > 4000) scale = 4000 / ls;
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(rect.w * scale));
+    c.height = Math.max(1, Math.round(rect.h * scale));
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.imageSmoothingQuality = 'high';
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.drawImage(source, rect.x, rect.y, rect.w, rect.h, 0, 0, c.width, c.height);
+    const d = ctx.getImageData(0, 0, c.width, c.height);
+    return { data: d.data, width: d.width, height: d.height };
+  };
+}
+
 function makeIo(source, worker) {
   return {
-    async getImage(rect, longSide, maxScale = 4) {
-      const ls = Math.max(rect.w, rect.h);
-      let scale = Math.min(maxScale, longSide / ls);
-      if (ls * scale > 4000) scale = 4000 / ls;
-      const c = document.createElement('canvas');
-      c.width = Math.max(1, Math.round(rect.w * scale));
-      c.height = Math.max(1, Math.round(rect.h * scale));
-      const ctx = c.getContext('2d', { willReadFrequently: true });
-      ctx.imageSmoothingQuality = 'high';
-      ctx.fillStyle = '#fff';
-      ctx.fillRect(0, 0, c.width, c.height);
-      ctx.drawImage(source, rect.x, rect.y, rect.w, rect.h, 0, 0, c.width, c.height);
-      const d = ctx.getImageData(0, 0, c.width, c.height);
-      return { data: d.data, width: d.width, height: d.height };
-    },
+    getImage: makeGetImage(source),
     async recognize(img, { psm, whitelist = '' }) {
       const c = document.createElement('canvas');
       c.width = img.width;
@@ -70,6 +112,12 @@ function makeIo(source, worker) {
  */
 export async function readTableFromImage(source, rect, onProgress = () => {}) {
   onProgress(0.02, 'Texterkennung wird geladen …');
-  const worker = await warmUp();
+  let service = null;
+  try { service = await loadPaddle(); } catch (e) { console.warn('PaddleOCR nicht verfügbar, nehme Tesseract', e); }
+  if (service) {
+    const io = { getImage: makeGetImage(source), ...createPaddleIo(service, toCanvas), vote: true };
+    return readTablePipeline(io, rect, onProgress);
+  }
+  const worker = await warmUpTesseract();
   return readTablePipeline(makeIo(source, worker), rect, onProgress);
 }

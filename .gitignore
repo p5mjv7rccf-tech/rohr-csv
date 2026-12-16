@@ -1,3 +1,5 @@
 _test*
 *.stp
 *.step
+testdata/
+tools/node_modules/

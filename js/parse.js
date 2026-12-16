@@ -506,3 +506,6 @@ export function fixWideOnes(cells) {
   }
   return cells;
 }
+
+/** Einordnung eines einzelnen Wortes: Punktname, Achse oder Zahl. */
+export const classifyWord = (text) => classify({ text });
