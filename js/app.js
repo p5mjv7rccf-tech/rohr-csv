@@ -1,6 +1,7 @@
 import { parseUserNumber } from './parse.js';
 import { buildCsv, fileNameFor, fmtPlain, bendRadiusFor } from './csv.js';
 import { readTableFromImage, warmUp } from './ocr.js';
+import { parseStep, toDrawingFrame } from './step.js';
 
 const $ = (sel) => document.querySelector(sel);
 const STORAGE_KEY = 'rohr-csv-state-v1';
@@ -120,8 +121,61 @@ $('#btnManual').addEventListener('click', () => {
     state.points = Array.from({ length: 4 }, () => ({ x: '', y: '', z: '', unsure: {} }));
   }
   state.warnings = [];
+  state.stepModel = null;
   saveState();
   show('table');
+});
+
+// ---------- STEP-Datei (3D-Modell) ----------
+function pointsFromModel(model) {
+  return toDrawingFrame(model).map((p) => ({ x: String(p.x), y: String(p.y), z: String(p.z), unsure: {} }));
+}
+async function loadStep(file) {
+  $('#errSource').textContent = '';
+  if (!/\.(stp|step)$/i.test(file.name)) {
+    $('#errSource').textContent = 'Bitte eine STEP-Datei wählen (Endung .stp oder .step).';
+    return;
+  }
+  try {
+    const r = parseStep(await file.text());
+    let model = r.modelPoints;
+    // Startende: das mit dem kürzeren ersten geraden Stück (wie in Zeichnung 15385003).
+    const d = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+    const n = model.length;
+    if (d(model[n - 1], model[n - 2]) < d(model[0], model[1])) model = [...model].reverse();
+    state.stepModel = model;
+    state.points = pointsFromModel(model);
+    const warnings = [`Aus der STEP-Datei${r.name ? ` „${r.name}“` : ''} berechnet – exakte Werte, keine Texterkennung. Falls P0 am falschen Ende liegt: „Richtung umkehren“.`];
+    const entered = { radius: parseUserNumber(state.radius), diameter: parseUserNumber(state.diameter) };
+    if (entered.radius !== r.radius) {
+      warnings.push(`Biegeradius laut STEP-Datei: ${fmtPlain(r.radius)} mm (eingegeben war ${state.radius || '–'}) – Wert aus der Datei übernommen.`);
+      state.radius = fmtPlain(r.radius);
+      $('#inRadius').value = state.radius;
+    }
+    if (entered.diameter !== r.diameter) {
+      warnings.push(`Durchmesser laut STEP-Datei: ${fmtPlain(r.diameter)} mm (eingegeben war ${state.diameter || '–'}) – Wert aus der Datei übernommen.`);
+      state.diameter = fmtPlain(r.diameter);
+      $('#inDiameter').value = state.diameter;
+    }
+    state.warnings = [...warnings, ...r.warnings];
+    saveState();
+    show('table');
+  } catch (e) {
+    console.error(e);
+    $('#errSource').textContent = e.message || 'Die STEP-Datei konnte nicht gelesen werden.';
+  }
+}
+$('#inStep').addEventListener('change', (e) => {
+  const f = e.target.files?.[0];
+  e.target.value = '';
+  if (f) loadStep(f);
+});
+$('#btnReverse').addEventListener('click', () => {
+  if (!state.stepModel) return;
+  state.stepModel = [...state.stepModel].reverse();
+  state.points = pointsFromModel(state.stepModel);
+  saveState();
+  renderTable();
 });
 
 let srcCanvas = null; // gedrehtes Originalbild
@@ -252,6 +306,7 @@ $('#btnRecognize').addEventListener('click', async () => {
       unsure: p.unsure,
     }));
     state.warnings = res.warnings;
+    state.stepModel = null;
     if (!state.points.length) {
       state.points = Array.from({ length: 4 }, () => ({ x: '', y: '', z: '', unsure: {} }));
     }
@@ -275,6 +330,7 @@ let fresh = false;   // erste Eingabe ersetzt den alten Wert (wie in Excel)
 let keepSign = false; // Minus wurde vor der ersten Ziffer gedrückt
 
 function renderTable() {
+  $('#btnReverse').hidden = !state.stepModel;
   const tbody = $('#ptTable tbody');
   tbody.innerHTML = '';
   const radius = parseUserNumber(state.radius) ?? 0;
@@ -305,6 +361,7 @@ function renderTable() {
     del.innerHTML = `<button type="button" aria-label="P${i} löschen">✕</button>`;
     del.firstChild.addEventListener('click', () => {
       closeKeypad();
+      state.stepModel = null;
       state.points.splice(i, 1);
       saveState();
       renderTable();
@@ -423,6 +480,7 @@ document.addEventListener('pointerdown', (e) => {
 });
 
 $('#btnAddRow').addEventListener('click', () => {
+  state.stepModel = null;
   state.points.push({ x: '', y: '', z: '', unsure: {} });
   saveState();
   renderTable();

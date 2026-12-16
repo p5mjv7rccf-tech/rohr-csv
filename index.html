@@ -55,7 +55,7 @@
     <!-- 4 Quelle -->
     <section class="step" data-step="source">
       <h1>Punkte eingeben</h1>
-      <p class="hint">Fotografiere die Punkttabelle (P0, P1, … mit X, Y, Z) oder tippe die Werte selbst ein.</p>
+      <p class="hint">Fotografiere die Punkttabelle (P0, P1, … mit X, Y, Z) öffne die STEP-Datei des Rohrs oder tippe die Werte selbst ein.</p>
       <label class="big-choice">
         <input id="inCamera" type="file" accept="image/*" capture="environment" hidden>
         <span class="emoji">📷</span><span><strong>Foto machen</strong><small>Kamera öffnet sich</small></span>
@@ -63,6 +63,10 @@
       <label class="big-choice">
         <input id="inGallery" type="file" accept="image/*" hidden>
         <span class="emoji">🖼️</span><span><strong>Bild auswählen</strong><small>aus Fotos oder Dateien</small></span>
+      </label>
+      <label class="big-choice">
+        <input id="inStep" type="file" hidden>
+        <span class="emoji">📐</span><span><strong>STEP-Datei öffnen</strong><small>3D-Modell (.stp) – exakte Werte</small></span>
       </label>
       <button class="big-choice" id="btnManual" type="button">
         <span class="emoji">✏️</span><span><strong>Selbst eintippen</strong><small>leere Tabelle ausfüllen</small></span>
@@ -101,6 +105,7 @@
         </table>
       </div>
       <button id="btnAddRow" type="button">+ Punkt hinzufügen</button>
+      <button id="btnReverse" type="button" hidden>⇄ Richtung umkehren (P0 ans andere Ende)</button>
       <p class="error" id="errTable"></p>
       <button class="primary" data-next>CSV erstellen</button>
     </section>
