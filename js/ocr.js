@@ -113,11 +113,18 @@ function makeIo(source, worker) {
 export async function readTableFromImage(source, rect, onProgress = () => {}) {
   onProgress(0.02, 'Texterkennung wird geladen …');
   let service = null;
-  try { service = await loadPaddle(); } catch (e) { console.warn('PaddleOCR nicht verfügbar, nehme Tesseract', e); }
+  let loadError = '';
+  try { service = await loadPaddle(); } catch (e) { console.warn('PaddleOCR nicht verfügbar, nehme Tesseract', e); loadError = String((e && e.message) || e); }
   if (service) {
     const io = { getImage: makeGetImage(source), ...createPaddleIo(service, toCanvas), vote: true };
-    return readTablePipeline(io, rect, onProgress);
+    const res = await readTablePipeline(io, rect, onProgress);
+    return { ...res, engine: 'neu' };
   }
   const worker = await warmUpTesseract();
-  return readTablePipeline(makeIo(source, worker), rect, onProgress);
+  const res = await readTablePipeline(makeIo(source, worker), rect, onProgress);
+  return {
+    ...res,
+    engine: 'alt',
+    warnings: [`Achtung: Die neue Texterkennung konnte auf diesem Handy nicht starten, es lief die alte (ungenauere). Grund: ${loadError.slice(0, 160)}`, ...(res.warnings || [])],
+  };
 }
