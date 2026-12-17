@@ -25,6 +25,7 @@ export function assembleTable(words) {
   if (labels.length < 2) return null;
   const charH = med(items.map((w) => w.h)) || 10;
 
+  const nums0 = items.filter((w) => w.kind === 'num');
   // 1. Linie der Punktnamen: das Paar, auf dessen Verbindung die meisten Namen in
   //    richtiger Reihenfolge liegen.
   let best = null;
@@ -42,7 +43,14 @@ export function assembleTable(words) {
       let mono = 0;
       for (let k = 1; k < sorted.length; k++) if (sorted[k].idx > sorted[k - 1].idx) mono++;
       const uniq = new Set(on.map((c) => c.idx)).size;
-      const score = uniq + mono * 0.5;
+      // Tabellenzeilen haben Zahlen neben dem Namen, Namen in der Skizze meist nicht
+      let withNums = 0;
+      for (const c of on) {
+        const hit = nums0.some((n) => Math.abs((n.cx - c.cx) * dx + (n.cy - c.cy) * dy) < charH * 0.7
+          && Math.hypot(n.cx - c.cx, n.cy - c.cy) < charH * 40 && Math.hypot(n.cx - c.cx, n.cy - c.cy) > charH * 0.8);
+        if (hit) withNums++;
+      }
+      const score = uniq + mono * 0.5 + withNums * 0.8;
       if (!best || score > best.score) best = { score, a, dx, dy, on };
     }
   }
@@ -146,7 +154,10 @@ export function assembleTable(words) {
   // 3. Spalten: Anzahl Werte je Punkt (häufigste), Lage der Spalten aus vollständigen Punkten
   const cnt = new Map();
   for (const r of rowsMap.values()) cnt.set(r.length, (cnt.get(r.length) || 0) + 1);
-  const K = [...cnt.entries()].sort((p, q) => q[1] - p[1] || Math.abs(p[0] - 3) - Math.abs(q[0] - 3))[0]?.[0] || 0;
+  let K = [...cnt.entries()].sort((p, q) => q[1] - p[1] || Math.abs(p[0] - 3) - Math.abs(q[0] - 3))[0]?.[0] || 0;
+  // Eine Punkttabelle hat (mindestens) X, Y, Z: fehlt eine Spalte in den meisten Zeilen
+  // (Zahlen übersehen), aber einzelne Zeilen sind vollständig, gilt deren Spaltenzahl.
+  if (K < 3 && cnt.has(3)) K = 3;
   if (!K) return null;
   const full = [...rowsMap.values()].filter((r) => r.length === K);
   const colModel = Array.from({ length: K }, (_, j) => {
@@ -228,8 +239,40 @@ export function assembleTable(words) {
   if (points.some((p) => ['x', 'y', 'z'].some((k) => p[k] !== null && p.unsure[k]))) {
     warnings.push('Gelb markierte Werte waren nicht eindeutig lesbar – bitte mit der Zeichnung vergleichen.');
   }
+  // Lücken: wo eine Zahl stehen müsste (Bildkoordinaten), damit sie gezielt nachgelesen werden kann
+  const holes = [];
+  {
+    const colItems = good.map((c) => c.items);
+    const left = colItems.map((c) => (c.length ? Math.min(...c.map((w) => w.u0)) : null));
+    const right = colItems.map((c) => (c.length ? Math.max(...c.map((w) => w.u1)) : null));
+    const vOfIdx = (i) => {
+      const l = lab.find((x) => x.idx === i);
+      if (l) return l.v;
+      let lo = null, hi = null;
+      for (const x of lab) { if (x.idx < i) lo = x; else if (x.idx > i && !hi) hi = x; }
+      if (lo && hi) return lo.v + ((i - lo.idx) / (hi.idx - lo.idx)) * (hi.v - lo.v);
+      return lo ? lo.v + (i - lo.idx) * pitch : hi.v - (hi.idx - i) * pitch;
+    };
+    points.forEach((pt, pi) => {
+      for (const a of ['X', 'Y', 'Z']) {
+        const k = a.toLowerCase(), j = colOf[a];
+        if (j === undefined || left[j] === null) continue;
+        const v = vOfIdx(minIdx + pi);
+        const nextL = left.filter((x, jj) => x !== null && x > left[j] + charH && jj !== j);
+        const uL = left[j] - charH * 0.4;
+        const uR = nextL.length ? Math.min(...nextL) - charH * 0.25 : Math.max(right[j], left[j] + charH * 4) + charH * 1.2;
+        const hv = pitch * 0.45;
+        const corners = [[uL, v - hv], [uR, v - hv], [uL, v + hv], [uR, v + hv]].map(([u, vv]) => {
+          const vr = vv + bestS * (u - labUc);
+          return [vr * dx + u * ux, vr * dy + u * uy];
+        });
+        const xs = corners.map((c) => c[0]), ys = corners.map((c) => c[1]);
+        holes.push({ pi, k, box: { x: Math.min(...xs), y: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) } });
+      }
+    });
+  }
   // Umriss (in Bildkoordinaten) für den Zuschnitt
   const all = [...lab, ...good.flatMap((c) => c.items)];
   const bbox = { x0: Math.min(...all.map((w) => w.x0)), y0: Math.min(...all.map((w) => w.y0)), x1: Math.max(...all.map((w) => w.x1)), y1: Math.max(...all.map((w) => w.y1)) };
-  return { points, transposed, warnings, bbox, rowH: pitch };
+  return { points, transposed, warnings, bbox, rowH: pitch, holes };
 }

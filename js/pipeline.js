@@ -9,7 +9,7 @@
 // io.recognize(img, { psm, whitelist, symbols }) → { text, conf, words:[{text,conf,x0,y0,x1,y1}], symbols:[{text,w}] }
 
 import { binarize, detectGrid, eraseLines, cellImage, inkInfo } from './grid.js';
-import { parseTable, interpretGrid, fixWideOnes, combineResults } from './parse.js';
+import { parseTable, interpretGrid, fixWideOnes, combineResults, classifyWord } from './parse.js';
 import { prepareForOcr } from './preprocess.js';
 import { assembleTable } from './assemble.js';
 
@@ -104,13 +104,96 @@ function mergeReads(a, b) {
   return base;
 }
 
+// Jede Zelle noch einmal einzeln lesen (Ausschnitt ab dem Spaltenanfang, so dass ein
+// vorangestelltes Minus sicher drin ist). Fehlende Werte werden so nachgetragen,
+// abweichende Werte markiert.
+async function recheckCells(io, img, r) {
+  if (!r?.holes?.length || !io.readCells) return r;
+  const W = img.width, H = img.height;
+  const jobs = r.holes.map((h) => {
+    const x = Math.max(0, Math.round(h.box.x)), y = Math.max(0, Math.round(h.box.y));
+    const x1 = Math.min(W, Math.round(h.box.x + h.box.width)), y1 = Math.min(H, Math.round(h.box.y + h.box.height));
+    return { h, box: { x, y, width: x1 - x, height: y1 - y } };
+  }).filter((j) => j.box.width > 4 && j.box.height > 4);
+  if (!jobs.length) return r;
+  const res = await io.readCells(img, jobs.map((j) => j.box));
+  const strip = (v) => String(Math.abs(v)).replace('.', '');
+  jobs.forEach((j, n) => {
+    const c = classifyWord((res[n]?.text || '').replace(/^[.,]+|[.,]+$/g, ''));
+    const p = r.points[j.h.pi], k = j.h.k;
+    if (!c || c.kind !== 'num') return;
+    const w = c.value, v = p[k];
+    if (v === null) { p[k] = w; p.unsure[k] = true; return; }
+    if (w === v) return;
+    p.unsure[k] = true;
+    // gleiche Ziffern: die Lesung mit Minus bzw. Dezimalpunkt ist meist die richtige
+    // Tabellenlinie als "1" mitgelesen ("10" statt "0"); in der Nachlesung ist die Linie entfernt
+    const sv = strip(v), sw = strip(w);
+    if (sv === `1${sw}` || sv === `${sw}1`) { p[k] = v < 0 ? -Math.abs(w) : w; return; }
+    if (strip(w) === strip(v)) {
+      const neg = v < 0 || w < 0;
+      const dec = Number.isInteger(v) ? w : v;
+      p[k] = neg ? -Math.abs(dec) : Math.abs(dec);
+    }
+  });
+  r.warnings = r.warnings.filter((w) => !/nicht lesbar – bitte nachtragen/.test(w));
+  for (const p of r.points) {
+    const miss = ['x', 'y', 'z'].filter((k) => p[k] === null).map((k) => k.toUpperCase());
+    if (miss.length) r.warnings.push(`${p.name}: ${miss.join(', ')} nicht lesbar – bitte nachtragen.`);
+  }
+  return r;
+}
+
+// Typische Lesefehler mit Hilfe der anderen Werte derselben Spalte erkennen.
+// Rohrpunkte wiederholen oft Werte der Nachbarpunkte (gerade Abschnitte).
+export function plausibility(r) {
+  if (!r?.points?.length) return r;
+  const digits = (v) => String(Math.abs(v)).replace('.', '');
+  let changed = false;
+  for (const k of ['x', 'y', 'z']) {
+    const col = r.points.map((p) => p[k]);
+    r.points.forEach((p, i) => {
+      const v = p[k];
+      if (v === null) return;
+      // Dezimalpunkt verloren: 426 neben 42.6 / -42.6
+      if (Number.isInteger(v) && Math.abs(v) >= 10) {
+        const w = col.find((x) => x !== null && !Number.isInteger(x) && digits(x) === digits(v));
+        if (w !== undefined) { p[k] = w; p.unsure[k] = true; changed = true; return; }
+      }
+      // viel größer als alle anderen Werte der Spalte: wohl Dezimalpunkt verloren
+      const others = col.filter((x, j) => j !== i && x !== null).map(Math.abs);
+      if (Number.isInteger(v) && Math.abs(v) >= 100 && others.length && Math.abs(v) > 3 * Math.max(...others)) { p.unsure[k] = true; changed = true; }
+      // Doppelt gelesen: 2222 statt 22
+      const sv = digits(v);
+      if (Number.isInteger(v) && sv.length >= 2 && sv.length % 2 === 0 && sv.slice(0, sv.length / 2) === sv.slice(sv.length / 2)) {
+        const half = Number(sv.slice(0, sv.length / 2)) * Math.sign(v || 1);
+        if (col.some((x, j) => j !== i && x !== null && Math.abs(x) === Math.abs(half))) { p[k] = half; p.unsure[k] = true; changed = true; return; }
+      }
+      // Minus verloren: 31 zwischen -31 und -31
+      if (v > 0) {
+        const nb = [col[i - 1], col[i + 1]].filter((x) => x !== null && x !== undefined);
+        if (nb.length && nb.some((x) => x === -v) && !nb.some((x) => x === v)) { p.unsure[k] = true; changed = true; }
+      }
+      // Tabellenlinie als "1" gelesen: 10 neben lauter 0
+      if (v === 10 || v === -10) {
+        const nb = [col[i - 1], col[i + 1]].filter((x) => x !== null && x !== undefined);
+        if (nb.length && nb.every((x) => x === 0)) { p.unsure[k] = true; changed = true; }
+      }
+    });
+  }
+  if (changed && !r.warnings.some((w) => /Gelb markierte/.test(w))) {
+    r.warnings.push('Gelb markierte Werte waren nicht eindeutig lesbar – bitte mit der Zeichnung vergleichen.');
+  }
+  return r;
+}
+
 // PaddleOCR: Wörter mit Position lesen und daraus die Tabelle bauen (assemble.js).
 // 1. Durchgang klein: Tabelle und Schriftgröße finden.
 // 2. Durchgang: nur die Tabelle, so skaliert, dass die Schrift gut lesbar ist.
 async function paddleRead(io, rect, onProgress) {
   const TARGET = io.targetH || 48; // gewünschte Höhe der Textrahmen in Pixeln
   onProgress(0.1, 'Text wird gesucht …');
-  const img1 = await io.getImage(rect, 1600, 2);
+  const img1 = await io.getImage(rect, io.pass1 || 1600, 2);
   const s1 = img1.width / rect.w;
   const w1 = (await io.recognize(img1, { psm: 6 })).words;
   const r1 = assembleTable(w1);
@@ -129,18 +212,18 @@ async function paddleRead(io, rect, onProgress) {
   s2 = Math.min(s2, 3000 / Math.max(sub.w, sub.h));
   onProgress(0.5, 'Werte werden gelesen …');
   const img2 = await io.getImage(sub, Math.max(sub.w, sub.h) * s2, s2);
-  const r2 = assembleTable((await io.recognize(img2, { psm: 6 })).words);
+  const r2 = await recheckCells(io, img2, assembleTable((await io.recognize(img2, { psm: 6 })).words));
   if (!io.vote) return filled(r2) >= filled(r1) ? r2 : r1;
   // 3. Durchgang mit anderer Größe zur Kontrolle
   const s3 = s2 * 0.7;
   const img3 = await io.getImage(sub, Math.max(sub.w, sub.h) * s3, s3);
-  const r3 = assembleTable((await io.recognize(img3, { psm: 6 })).words);
+  const r3 = await recheckCells(io, img3, assembleTable((await io.recognize(img3, { psm: 6 })).words));
   return mergeReads(r2, r3);
 }
 
 export async function readTablePipeline(io, rect, onProgress = () => {}) {
   if (io.natural) {
-    let best = await paddleRead(io, rect, onProgress);
+    let best = plausibility(await paddleRead(io, rect, onProgress));
     if (!good(best)) {
       onProgress(0.7, 'Tabellenlinien werden gesucht …');
       const g = await gridRead(io, rect, () => {});

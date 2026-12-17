@@ -32,7 +32,7 @@ const findIn = (name) => {
   for (const d of fs.readdirSync(cache)) { const p = path.join(cache, d, name); if (fs.existsSync(p)) return p; }
   throw new Error(`${name} fehlt – erst "node bench.mjs paddle" laufen lassen`);
 };
-for (const f of ['PP-OCRv6_tiny_det.ort', 'PP-OCRv6_tiny_rec.ort', 'ppocrv6_tiny_dict.txt']) fs.copyFileSync(findIn(f), path.join(OUT, f));
+for (const f of ['PP-OCRv6_tiny_det.ort', 'PP-OCRv6_tiny_rec.ort', 'ppocrv6_tiny_dict.txt', 'PP-OCRv6_small_rec.ort', 'ppocrv6_dict.txt']) fs.copyFileSync(findIn(f), path.join(OUT, f));
 
 fs.writeFileSync(path.join(OUT, 'LICENSES.txt'), [
   'ppu-paddle-ocr – MIT License – https://github.com/PT-Perkasa-Pilar-Utama/ppu-paddle-ocr',

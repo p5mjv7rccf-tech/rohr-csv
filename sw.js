@@ -1,6 +1,6 @@
 // Service Worker: speichert die komplette App (inkl. Texterkennung) auf dem Handy,
 // damit sie danach ohne Internet funktioniert.
-const VERSION = 'rohr-csv-v7';
+const VERSION = 'rohr-csv-v8';
 // Große Dateien der Texterkennung: eigener Speicher, wird nur bei neuer VENDOR-Nummer neu geladen
 const VENDOR = 'rohr-csv-vendor-2';
 const VENDOR_FILES = [
@@ -10,6 +10,8 @@ const VENDOR_FILES = [
   'vendor/paddle/PP-OCRv6_tiny_det.ort',
   'vendor/paddle/PP-OCRv6_tiny_rec.ort',
   'vendor/paddle/ppocrv6_tiny_dict.txt',
+  'vendor/paddle/PP-OCRv6_small_rec.ort',
+  'vendor/paddle/ppocrv6_dict.txt',
   'vendor/tesseract.min.js',
   'vendor/worker.min.js',
   'vendor/core/tesseract-core-lstm.wasm.js',

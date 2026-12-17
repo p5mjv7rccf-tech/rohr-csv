@@ -6,7 +6,7 @@
 const CELL_CHARS = /[^P0-9XYZxyz.,\-−–]/g;
 
 export function createPaddleIo(service, toCanvas) {
-  const cleanCell = (t) => (t || '').replace(/[−–]/g, '-').replace(/\s+/g, '').replace(CELL_CHARS, '');
+  const cleanCell = (t) => (t || '').replace(/[−–—_~]/g, '-').replace(/[oO]/g, '0').replace(/\s+/g, '').replace(CELL_CHARS, '');
   return {
     natural: true,
     /** Liest mehrere Bereiche eines Bildes in einem Durchgang. boxes: [{x,y,width,height}] */

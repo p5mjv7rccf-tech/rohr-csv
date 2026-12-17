@@ -66,10 +66,19 @@ async function tessEngine() {
 async function paddleEngine() {
   const P = await import('ppu-paddle-ocr');
   const { createPaddleIo } = await import('../js/paddle-io.js');
-  const model = P[opt.model || 'V6_TINY_MODEL'];
+  let model = P[opt.model || 'V6_TINY_MODEL'];
+  if (opt.det) model = { ...model, detection: P[opt.det].detection };
+  if (opt.rec) model = { ...model, recognition: P[opt.rec].recognition, charactersDictionary: P[opt.rec].charactersDictionary };
   const service = new P.PaddleOcrService({ model, processing: { engine: 'canvas-native' } });
   await service.initialize();
-  return { ...createPaddleIo(service, toCanvas), targetH: +(opt.target || 48), vote: !!opt.vote, close: () => service.destroy() };
+  let cellIo = {};
+  if (opt.cellrec) {
+    const m2 = { ...P.V6_TINY_MODEL, recognition: P[opt.cellrec].recognition, charactersDictionary: P[opt.cellrec].charactersDictionary };
+    const s2 = new P.PaddleOcrService({ model: m2, processing: { engine: 'canvas-native' } });
+    await s2.initialize();
+    cellIo = { readCells: createPaddleIo(s2, toCanvas).readCells };
+  }
+  return { ...createPaddleIo(service, toCanvas), ...cellIo, targetH: +(opt.target || 48), pass1: opt.pass1 ? +opt.pass1 : undefined, vote: !!opt.vote, close: () => service.destroy() };
 }
 
 // ---------- Bewertung ----------

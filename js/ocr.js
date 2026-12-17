@@ -23,7 +23,20 @@ function loadPaddle() {
         session: { executionProviders: ['wasm'] },
       });
       await service.initialize();
-      return service;
+      // Zweites, genaueres Lesemodell nur für das Nachlesen einzelner Zellen
+      let cellService = null;
+      try {
+        cellService = new PaddleOcrService({
+          model: {
+            detection: base + 'PP-OCRv6_tiny_det.ort',
+            recognition: base + 'PP-OCRv6_small_rec.ort',
+            charactersDictionary: base + 'ppocrv6_dict.txt',
+          },
+          session: { executionProviders: ['wasm'] },
+        });
+        await cellService.initialize();
+      } catch (e) { console.warn('Genaueres Lesemodell nicht verfügbar', e); cellService = null; }
+      return { service, cellService };
     })().catch((e) => { paddlePromise = null; throw e; });
   }
   return paddlePromise;
@@ -112,11 +125,12 @@ function makeIo(source, worker) {
  */
 export async function readTableFromImage(source, rect, onProgress = () => {}) {
   onProgress(0.02, 'Texterkennung wird geladen …');
-  let service = null;
+  let service = null, cellService = null;
   let loadError = '';
-  try { service = await loadPaddle(); } catch (e) { console.warn('PaddleOCR nicht verfügbar, nehme Tesseract', e); loadError = String((e && e.message) || e); }
+  try { ({ service, cellService } = await loadPaddle()); } catch (e) { console.warn('PaddleOCR nicht verfügbar, nehme Tesseract', e); loadError = String((e && e.message) || e); }
   if (service) {
     const io = { getImage: makeGetImage(source), ...createPaddleIo(service, toCanvas), vote: true };
+    if (cellService) io.readCells = createPaddleIo(cellService, toCanvas).readCells;
     const res = await readTablePipeline(io, rect, onProgress);
     return { ...res, engine: 'neu' };
   }
