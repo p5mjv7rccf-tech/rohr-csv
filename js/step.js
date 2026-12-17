@@ -26,8 +26,14 @@ const distToLine = (p, L) => len(cross(sub(p, L.o), L.d));
 
 // ---------- STEP-Datei lesen ----------
 function parseEntities(text) {
-  const start = text.indexOf('DATA;');
-  if (start < 0) throw new Error('Das ist keine gültige STEP-Datei (Abschnitt DATA fehlt).');
+  const dm = /(^|[\s;])DATA\s*;/i.exec(text);
+  if (!dm) {
+    const head = text.slice(0, 60).replace(/[^\x20-\x7e]/g, '·').trim();
+    throw new Error(text.length < 20
+      ? 'Die Datei ist leer oder nicht vollständig geladen. Bitte die Datei erst komplett herunterladen (z. B. in WhatsApp/Mail öffnen und speichern) und dann nochmal wählen.'
+      : `Das ist keine gültige STEP-Datei (Abschnitt DATA fehlt). Dateianfang: „${head}“`);
+  }
+  const start = dm.index;
   const body = text.slice(start);
   const ents = new Map();
   const re = /#(\d+)\s*=\s*([A-Z_0-9]*)\s*\(([\s\S]*?)\)\s*;/g;

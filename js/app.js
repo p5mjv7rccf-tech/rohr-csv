@@ -2,6 +2,7 @@ import { parseUserNumber } from './parse.js';
 import { buildCsv, fileNameFor, fmtPlain, bendRadiusFor } from './csv.js';
 import { readTableFromImage, warmUp } from './ocr.js';
 import { parseStep, toDrawingFrame } from './step.js';
+import { readStepText } from './stepfile.js';
 
 const $ = (sel) => document.querySelector(sel);
 const STORAGE_KEY = 'rohr-csv-state-v1';
@@ -132,12 +133,12 @@ function pointsFromModel(model) {
 }
 async function loadStep(file) {
   $('#errSource').textContent = '';
-  if (!/\.(stp|step)$/i.test(file.name)) {
-    $('#errSource').textContent = 'Bitte eine STEP-Datei wählen (Endung .stp oder .step).';
+  if (!/\.(stp|step|stpz|zip|gz)$/i.test(file.name)) {
+    $('#errSource').textContent = `Bitte eine STEP-Datei wählen (Endung .stp oder .step) – gewählt: „${file.name}“.`;
     return;
   }
   try {
-    const r = parseStep(await file.text());
+    const r = parseStep(await readStepText(file));
     let model = r.modelPoints;
     // Startende: das mit dem kürzeren ersten geraden Stück (wie in Zeichnung 15385003).
     const d = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);

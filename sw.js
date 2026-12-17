@@ -1,6 +1,6 @@
 // Service Worker: speichert die komplette App (inkl. Texterkennung) auf dem Handy,
 // damit sie danach ohne Internet funktioniert.
-const VERSION = 'rohr-csv-v8';
+const VERSION = 'rohr-csv-v9';
 // Große Dateien der Texterkennung: eigener Speicher, wird nur bei neuer VENDOR-Nummer neu geladen
 const VENDOR = 'rohr-csv-vendor-2';
 const VENDOR_FILES = [
@@ -32,6 +32,7 @@ const FILES = [
   'js/grid.js',
   'js/pipeline.js',
   'js/step.js',
+  'js/stepfile.js',
   'js/assemble.js',
   'js/paddle-io.js',
   'icons/icon-180.png',
